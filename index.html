@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web DOOM</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+        }
+
+        /* Enforce pixelated scaling for retro look */
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-crisp-edges;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        #hud {
+            background: linear-gradient(to top, #222 0%, #111 100%);
+            border-top: 4px solid #555;
+            color: #d22;
+            padding: 15px 30px;
+            font-size: 24px;
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+            text-shadow: 2px 2px 0 #000;
+        }
+
+        .hud-item span {
+            color: #fff;
+            margin-left: 10px;
+        }
+
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 8px;
+            height: 8px;
+            background-color: rgba(255, 255, 255, 0.7);
+            transform: translate(-50%, -50%);
+            border-radius: 50%;
+        }
+
+        #weapon-container {
+            position: absolute;
+            bottom: 60px; /* Right above the HUD */
+            left: 50%;
+            transform: translateX(-50%);
+            width: 200px;
+            height: 250px;
+            transition: transform 0.05s ease-out;
+            transform-origin: bottom center;
+        }
+
+        #flash {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #ffaa00;
+            opacity: 0;
+            transition: opacity 0.05s;
+            mix-blend-mode: overlay;
+        }
+
+        #start-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.85);
+            color: #d22;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto;
+            cursor: pointer;
+            z-index: 10;
+        }
+
+        #start-screen h1 {
+            font-size: 64px;
+            margin: 0 0 20px 0;
+            text-shadow: 4px 4px 0 #400;
+            letter-spacing: 5px;
+        }
+
+        #start-btn {
+            font-size: 24px;
+            color: #fff;
+            background: #444;
+            padding: 15px 30px;
+            border: 2px solid #888;
+            transition: background 0.2s;
+        }
+
+        #start-screen:hover #start-btn {
+            background: #666;
+        }
+
+        .controls-help {
+            margin-top: 30px;
+            color: #aaa;
+            font-size: 16px;
+            text-align: center;
+            line-height: 1.5;
+        }
+    </style>
+    <!-- Include Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="flash"></div>
+
+    <div id="ui-layer">
+        <div></div> <!-- Spacer for top -->
+        
+        <div id="crosshair"></div>
+
+        <div id="weapon-container">
+            <!-- Inline SVG Gun -->
+            <svg id="weapon" width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <!-- Grip -->
+                <path d="M 40 100 L 40 50 L 60 50 L 60 100 Z" fill="#2a2a2a" />
+                <path d="M 42 100 L 42 55 L 58 55 L 58 100 Z" fill="#1f1f1f" />
+                <!-- Barrel Base -->
+                <path d="M 45 50 L 43 20 L 57 20 L 55 50 Z" fill="#444" />
+                <!-- Inner Barrel -->
+                <path d="M 47 50 L 46 15 L 54 15 L 53 50 Z" fill="#555" />
+                <!-- Sight -->
+                <path d="M 49 15 L 49 10 L 51 10 L 51 15 Z" fill="#111" />
+                <!-- Highlight -->
+                <path d="M 46 45 L 46 20 L 48 20 L 48 45 Z" fill="#777" />
+            </svg>
+        </div>
+
+        <div id="hud">
+            <div class="hud-item">HEALTH: <span id="health-ui">100</span>%</div>
+            <div class="hud-item">AMMO: <span>&infin;</span></div>
+            <div class="hud-item">KILLS: <span id="kills-ui">0</span></div>
+        </div>
+    </div>
+
+    <div id="start-screen">
+        <h1>JS-DOOM</h1>
+        <div id="start-btn">CLICK TO START</div>
+        <div class="controls-help">
+            W, A, S, D - Move<br>
+            Mouse - Look Around<br>
+            Left Click - Shoot<br>
+            Kill the floating Red Demons.
+        </div>
+    </div>
+
+    <script>
+        // --- GAME CONSTANTS ---
+        const UNIT = 10;
+        const WALL_HEIGHT = 10;
+        const PLAYER_SPEED = 60.0;
+        const PLAYER_RADIUS = 2;
+        const ENEMY_SPEED = 15.0;
+
+        // --- GAME STATE ---
+        let health = 100;
+        let kills = 0;
+        let isDead = false;
+
+        // --- LEVEL MAP (1 = Wall, 0 = Empty) ---
+        const map = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,1],
+            [1,0,1,1,1,0,1,0,1,1,1,0,1,0,1,1,1,1,0,1],
+            [1,0,1,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,1],
+            [1,0,1,0,1,1,1,1,1,0,1,1,1,1,1,0,1,1,1,1],
+            [1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1,0,0,1],
+            [1,1,1,0,1,0,1,0,1,1,1,1,1,1,1,0,1,0,1,1],
+            [1,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,1],
+            [1,0,1,1,1,1,1,1,1,1,1,1,1,0,1,1,1,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        ];
+
+        const enemySpawns = [
+            {x: 5, z: 1}, {x: 13, z: 1}, {x: 3, z: 3}, {x: 17, z: 3},
+            {x: 1, z: 7}, {x: 18, z: 7}, {x: 9, z: 9}, {x: 9, z: 1}
+        ];
+
+        // --- THREE.JS VARIABLES ---
+        let scene, camera, renderer, clock, raycaster;
+        let enemies = [];
+        let walls = [];
+        
+        // Input state
+        let moveForward = false;
+        let moveBackward = false;
+        let moveLeft = false;
+        let moveRight = false;
+        let velocity = new THREE.Vector3();
+        let direction = new THREE.Vector3();
+
+        window.onload = function() {
+            initThreeJS();
+            initInput();
+            resetGame();
+            animate();
+        };
+
+        // --- PROCEDURAL TEXTURES ---
+        // We generate canvas textures so we don't rely on external image URLs
+
+        function createTechWallTexture() {
+            const c = document.createElement('canvas');
+            c.width = 64; c.height = 64;
+            const ctx = c.getContext('2d');
+            
+            // Base panel
+            ctx.fillStyle = '#444';
+            ctx.fillRect(0, 0, 64, 64);
+            
+            // Panel borders
+            ctx.fillStyle = '#222';
+            ctx.fillRect(0, 0, 64, 4);
+            ctx.fillRect(0, 60, 64, 4);
+            ctx.fillRect(0, 0, 4, 64);
+            ctx.fillRect(60, 0, 4, 64);
+            
+            // Inner detail / rust
+            ctx.fillStyle = '#555';
+            ctx.fillRect(16, 16, 32, 32);
+            
+            // Rivets
+            ctx.fillStyle = '#111';
+            ctx.fillRect(8, 8, 4, 4);
+            ctx.fillRect(52, 8, 4, 4);
+            ctx.fillRect(8, 52, 4, 4);
+            ctx.fillRect(52, 52, 4, 4);
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.magFilter = THREE.NearestFilter; // The secret to the retro pixelated look
+            tex.minFilter = THREE.NearestFilter;
+            return tex;
+        }
+
+        function createFloorTexture() {
+            const c = document.createElement('canvas');
+            c.width = 64; c.height = 64;
+            const ctx = c.getContext('2d');
+            
+            ctx.fillStyle = '#2a2a2a';
+            ctx.fillRect(0, 0, 64, 64);
+            
+            // Add noise
+            for(let i=0; i<64; i+=4) {
+                for(let j=0; j<64; j+=4) {
+                    if(Math.random() > 0.5) {
+                        ctx.fillStyle = '#222';
+                        ctx.fillRect(i, j, 4, 4);
+                    }
+                }
+            }
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(map[0].length * 0.5, map.length * 0.5);
+            tex.magFilter = THREE.NearestFilter;
+            tex.minFilter = THREE.NearestFilter;
+            return tex;
+        }
+
+        // --- INITIALIZATION ---
+
+        function initThreeJS() {
+            // Setup Scene & Camera
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x110000); // Dark red ambient background
+            scene.fog = new THREE.FogExp2(0x000000, 0.04); // Classic doom darkness dropoff
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.rotation.order = 'YXZ'; // Important for proper FPS looking
+            
+            clock = new THREE.Clock();
+            raycaster = new THREE.Raycaster();
+
+            // Setup Renderer
+            // antialias: false + low pixel ratio = retro graphics
+            renderer = new THREE.WebGLRenderer({ antialias: false });
+            renderer.setPixelRatio(0.3); // Render at 30% resolution
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0x404040);
+            scene.add(ambientLight);
+
+            // Flashlight attached to player
+            const pointLight = new THREE.PointLight(0xffffff, 1, 50);
+            camera.add(pointLight);
+            scene.add(camera);
+
+            // Build Geometry
+            buildMap();
+
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function buildMap() {
+            const wallTex = createTechWallTexture();
+            const wallGeo = new THREE.BoxGeometry(UNIT, WALL_HEIGHT, UNIT);
+            const wallMat = new THREE.MeshLambertMaterial({ map: wallTex });
+
+            for (let i = 0; i < map.length; i++) {
+                for (let j = 0; j < map[i].length; j++) {
+                    if (map[i][j] === 1) {
+                        const mesh = new THREE.Mesh(wallGeo, wallMat);
+                        // Grid coordinates to world coordinates
+                        mesh.position.set(j * UNIT, WALL_HEIGHT / 2, i * UNIT);
+                        scene.add(mesh);
+                        walls.push(mesh);
+                    }
+                }
+            }
+
+            // Floor
+            const floorTex = createFloorTexture();
+            const floorGeo = new THREE.PlaneGeometry(map[0].length * UNIT, map.length * UNIT);
+            const floorMat = new THREE.MeshLambertMaterial({ map: floorTex });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.set((map[0].length * UNIT) / 2 - (UNIT/2), 0, (map.length * UNIT) / 2 - (UNIT/2));
+            scene.add(floor);
+            
+            // Ceiling
+            const ceilingMat = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
+            const ceiling = new THREE.Mesh(floorGeo, ceilingMat);
+            ceiling.rotation.x = Math.PI / 2;
+            ceiling.position.set((map[0].length * UNIT) / 2 - (UNIT/2), WALL_HEIGHT, (map.length * UNIT) / 2 - (UNIT/2));
+            scene.add(ceiling);
+        }
+
+        function spawnEnemy(x, z) {
+            const group = new THREE.Group();
+
+            // Main Body
+            const geo = new THREE.DodecahedronGeometry(3, 0); // Low poly sphere
+            const mat = new THREE.MeshLambertMaterial({ color: 0xcc0000 });
+            const mesh = new THREE.Mesh(geo, mat);
+            group.add(mesh);
+
+            // Eye / Face feature
+            const eyeGeo = new THREE.BoxGeometry(2, 1, 1);
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+            const eye = new THREE.Mesh(eyeGeo, eyeMat);
+            eye.position.set(0, 1, 2.5);
+            group.add(eye);
+
+            group.position.set(x, WALL_HEIGHT / 2 - 1, z);
+            scene.add(group);
+            enemies.push(group);
+        }
+
+        function resetGame() {
+            health = 100;
+            kills = 0;
+            isDead = false;
+            updateHUD();
+
+            // Reset player position
+            camera.position.set(1 * UNIT, WALL_HEIGHT / 2, 1 * UNIT);
+            camera.rotation.set(0, 0, 0);
+            velocity.set(0, 0, 0);
+
+            // Clear old enemies
+            enemies.forEach(e => scene.remove(e));
+            enemies.length = 0;
+
+            // Spawn new ones
+            enemySpawns.forEach(s => spawnEnemy(s.x * UNIT, s.z * UNIT));
+        }
+
+        // --- INPUT & CONTROLS ---
+
+        function initInput() {
+            const startScreen = document.getElementById('start-screen');
+            
+            startScreen.addEventListener('click', () => {
+                document.body.requestPointerLock();
+            });
+
+            document.addEventListener('pointerlockchange', () => {
+                if (document.pointerLockElement === document.body) {
+                    startScreen.style.display = 'none';
+                    if (isDead) resetGame();
+                } else {
+                    if (!isDead) {
+                        startScreen.style.display = 'flex';
+                        document.getElementById('start-btn').innerText = "PAUSED - CLICK TO RESUME";
+                    }
+                }
+            });
+
+            document.addEventListener('mousemove', (event) => {
+                if (document.pointerLockElement === document.body && !isDead) {
+                    const movementX = event.movementX || event.mozMovementX || 0;
+                    const movementY = event.movementY || event.mozMovementY || 0;
+
+                    camera.rotation.y -= movementX * 0.002;
+                    camera.rotation.x -= movementY * 0.002;
+                    // Clamp pitch so you don't flip backwards
+                    camera.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, camera.rotation.x));
+                }
+            });
+
+            document.addEventListener('keydown', (event) => {
+                switch (event.code) {
+                    case 'ArrowUp': case 'KeyW': moveForward = true; break;
+                    case 'ArrowLeft': case 'KeyA': moveLeft = true; break;
+                    case 'ArrowDown': case 'KeyS': moveBackward = true; break;
+                    case 'ArrowRight': case 'KeyD': moveRight = true; break;
+                }
+            });
+
+            document.addEventListener('keyup', (event) => {
+                switch (event.code) {
+                    case 'ArrowUp': case 'KeyW': moveForward = false; break;
+                    case 'ArrowLeft': case 'KeyA': moveLeft = false; break;
+                    case 'ArrowDown': case 'KeyS': moveBackward = false; break;
+                    case 'ArrowRight': case 'KeyD': moveRight = false; break;
+                }
+            });
+
+            document.addEventListener('mousedown', (event) => {
+                if (document.pointerLockElement === document.body && !isDead) {
+                    if (event.button === 0) shoot(); // Left click
+                }
+            });
+        }
+
+        // --- GAME LOGIC ---
+
+        function shoot() {
+            // Visual Recoil
+            const weapon = document.getElementById('weapon-container');
+            weapon.style.transform = 'translateX(-50%) translateY(30px) scale(0.95)';
+            
+            // Screen Flash
+            const flash = document.getElementById('flash');
+            flash.style.opacity = '1';
+
+            setTimeout(() => {
+                weapon.style.transform = 'translateX(-50%) translateY(0px) scale(1)';
+                flash.style.opacity = '0';
+            }, 80);
+
+            // Raycast Hit Detection
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+            const intersects = raycaster.intersectObjects(enemies, true);
+
+            if (intersects.length > 0) {
+                // Find root group of the intersected part
+                let target = intersects[0].object;
+                while (target.parent && target.parent.type === "Group") {
+                    target = target.parent;
+                }
+
+                // Destroy enemy
+                scene.remove(target);
+                const index = enemies.indexOf(target);
+                if (index > -1) enemies.splice(index, 1);
+                
+                kills++;
+                updateHUD();
+            }
+        }
+
+        function checkCollision(x, z) {
+            // Check 4 corners around the proposed player position
+            const corners = [
+                { cx: x + PLAYER_RADIUS, cz: z + PLAYER_RADIUS },
+                { cx: x - PLAYER_RADIUS, cz: z + PLAYER_RADIUS },
+                { cx: x + PLAYER_RADIUS, cz: z - PLAYER_RADIUS },
+                { cx: x - PLAYER_RADIUS, cz: z - PLAYER_RADIUS }
+            ];
+
+            for (let c of corners) {
+                let gX = Math.round(c.cx / UNIT);
+                let gZ = Math.round(c.cz / UNIT);
+                
+                // If the grid space exists and is a wall (1), collision is true
+                if (map[gZ] && map[gZ][gX] === 1) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function updateHUD() {
+            document.getElementById('health-ui').innerText = Math.max(0, Math.floor(health));
+            document.getElementById('kills-ui').innerText = kills;
+
+            // Blood overlay intensifies as health drops
+            if (health < 40) {
+                document.getElementById('ui-layer').style.boxShadow = `inset 0 0 ${100 - health}px rgba(255, 0, 0, 0.5)`;
+            } else {
+                document.getElementById('ui-layer').style.boxShadow = 'none';
+            }
+        }
+
+        function handleDeath() {
+            isDead = true;
+            document.exitPointerLock();
+            const startScreen = document.getElementById('start-screen');
+            startScreen.style.display = 'flex';
+            document.getElementById('start-screen').querySelector('h1').innerText = "YOU DIED";
+            document.getElementById('start-btn').innerText = "CLICK TO RESTART";
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const delta = Math.min(clock.getDelta(), 0.1); // Cap delta to avoid huge jumps on lag
+
+            if (document.pointerLockElement === document.body && !isDead) {
+                
+                // --- PLAYER MOVEMENT ---
+                // Apply friction
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+
+                direction.z = Number(moveForward) - Number(moveBackward);
+                direction.x = Number(moveRight) - Number(moveLeft);
+                direction.normalize(); // Ensure consistent speed in all directions
+
+                if (moveForward || moveBackward) velocity.z -= direction.z * PLAYER_SPEED * delta;
+                if (moveLeft || moveRight) velocity.x -= direction.x * PLAYER_SPEED * delta;
+
+                // Absolute movement - ignoring camera rotation
+                const movX = velocity.x;
+                const movZ = velocity.z;
+
+                const nextX = camera.position.x - movX * delta;
+                const nextZ = camera.position.z - movZ * delta;
+
+                // Wall Sliding Collision checks (check axes independently)
+                if (!checkCollision(nextX, camera.position.z)) {
+                    camera.position.x = nextX;
+                }
+                if (!checkCollision(camera.position.x, nextZ)) {
+                    camera.position.z = nextZ;
+                }
+
+                // Weapon bobbing effect while moving
+                const speed = Math.sqrt(velocity.x*velocity.x + velocity.z*velocity.z);
+                if (speed > 2) {
+                    const time = Date.now() * 0.005;
+                    document.getElementById('weapon-container').style.bottom = (60 + Math.sin(time) * 10) + 'px';
+                } else {
+                    document.getElementById('weapon-container').style.bottom = '60px';
+                }
+
+                // --- ENEMY LOGIC ---
+                enemies.forEach(enemy => {
+                    // Face player
+                    enemy.lookAt(camera.position);
+
+                    // Move towards player
+                    const dist = enemy.position.distanceTo(camera.position);
+                    if (dist > PLAYER_RADIUS + 2) {
+                        const dir = new THREE.Vector3().subVectors(camera.position, enemy.position);
+                        dir.y = 0; // Don't fly
+                        dir.normalize();
+                        
+                        // Simple collision for enemies so they don't walk through walls
+                        const nextEx = enemy.position.x + dir.x * ENEMY_SPEED * delta;
+                        const nextEz = enemy.position.z + dir.z * ENEMY_SPEED * delta;
+                        
+                        if (!checkCollision(nextEx, enemy.position.z)) enemy.position.x = nextEx;
+                        if (!checkCollision(enemy.position.x, nextEz)) enemy.position.z = nextEz;
+                    } else if (dist <= PLAYER_RADIUS + 3) {
+                        // Attack player
+                        health -= 15 * delta; // Drain health rapidly if close
+                        updateHUD();
+                        if (health <= 0) handleDeath();
+                    }
+                });
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+    </script>
+</body>
+</html>
