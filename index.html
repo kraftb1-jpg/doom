@@ -186,11 +186,14 @@
         const PLAYER_SPEED = 60.0;
         const PLAYER_RADIUS = 2;
         const ENEMY_SPEED = 15.0;
+        const MAX_ENEMIES = 25;
+        const SPAWN_RATE = 1.5; // Spawn a new enemy every 1.5 seconds
 
         // --- GAME STATE ---
         let health = 100;
         let kills = 0;
         let isDead = false;
+        let spawnTimer = 0;
 
         // --- LEVEL MAP (1 = Wall, 0 = Empty) ---
         const map = [
@@ -386,10 +389,32 @@
             enemies.push(group);
         }
 
+        function spawnRandomEnemy() {
+            let spawned = false;
+            let attempts = 0;
+            // Try to find a valid random location 50 times
+            while(!spawned && attempts < 50) {
+                let x = Math.floor(Math.random() * map[0].length);
+                let z = Math.floor(Math.random() * map.length);
+                
+                // If it's an empty floor tile
+                if (map[z][x] === 0) { 
+                    // Make sure it doesn't spawn right on top of the player
+                    let dist = Math.hypot((x*UNIT) - camera.position.x, (z*UNIT) - camera.position.z);
+                    if (dist > UNIT * 4) {
+                        spawnEnemy(x * UNIT, z * UNIT);
+                        spawned = true;
+                    }
+                }
+                attempts++;
+            }
+        }
+
         function resetGame() {
             health = 100;
             kills = 0;
             isDead = false;
+            spawnTimer = 0; // Reset spawner
             updateHUD();
 
             // Reset player position
@@ -583,6 +608,13 @@
                     document.getElementById('weapon-container').style.bottom = (60 + Math.sin(time) * 10) + 'px';
                 } else {
                     document.getElementById('weapon-container').style.bottom = '60px';
+                }
+
+                // --- ENEMY SPAWNING ---
+                spawnTimer += delta;
+                if (spawnTimer >= SPAWN_RATE && enemies.length < MAX_ENEMIES) {
+                    spawnTimer = 0;
+                    spawnRandomEnemy();
                 }
 
                 // --- ENEMY LOGIC ---
